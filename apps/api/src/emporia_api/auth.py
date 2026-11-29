@@ -16,6 +16,8 @@ from emporia_api.database import get_session
 from emporia_api.models import User, WorkspaceMembership
 
 _password_hash = PasswordHash.recommended()
+# Keep unknown-account login failures on the same Argon2 verification path.
+_DUMMY_PASSWORD_HASH = _password_hash.hash(secrets.token_urlsafe(32))
 
 
 @dataclass(frozen=True)
@@ -30,11 +32,14 @@ def hash_password(password: str) -> str:
     return _password_hash.hash(password)
 
 
-def verify_password(password: str, password_hash: str) -> bool:
+def verify_password(password: str, password_hash: str | None) -> bool:
+    """Verify a password, doing equivalent Argon2 work when the account is unknown."""
+    encoded_hash = password_hash if password_hash is not None else _DUMMY_PASSWORD_HASH
     try:
-        return _password_hash.verify(password, password_hash)
+        verified = _password_hash.verify(password, encoded_hash)
     except (InvalidHashError, VerificationError, UnknownHashError):
         return False
+    return password_hash is not None and verified
 
 
 def _jwt_signing_key() -> str:
