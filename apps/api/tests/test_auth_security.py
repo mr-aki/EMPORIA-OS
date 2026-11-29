@@ -1,7 +1,7 @@
 from sqlalchemy import select
 
 from emporia_api.database import SessionLocal
-from emporia_api.models import WorkspaceMembership
+from emporia_api.models import User, WorkspaceMembership
 
 
 def test_registration_and_login_normalize_email_case(client):
@@ -163,3 +163,60 @@ def test_successful_login_clears_email_counter_but_keeps_ip_counter(
     assert email_counter is None
     assert ip_counter is not None
     assert "test@example.com" not in ip_counter.subject_hash
+
+
+def test_login_uses_dummy_argon2_hash_for_unknown_accounts(client, monkeypatch):
+    from emporia_api import auth, main
+
+    verified_hashes = []
+
+    class RecordingPasswordHasher:
+        def verify(self, password, encoded_hash):
+            verified_hashes.append(encoded_hash)
+            return False
+
+    monkeypatch.setattr(auth, "_password_hash", RecordingPasswordHasher())
+    monkeypatch.setattr(main, "verify_password", auth.verify_password)
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "unknown-account@example.com", "password": "WrongPassword!2026"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid email or password"
+    assert verified_hashes == [auth._DUMMY_PASSWORD_HASH]
+
+
+def test_login_verifies_password_before_rejecting_inactive_account(
+    client, auth_headers, monkeypatch
+):
+    from emporia_api import main
+
+    with SessionLocal() as session:
+        user = session.scalar(select(User).where(User.email == "test@example.com"))
+        assert user is not None
+        stored_hash = user.password_hash
+        user.is_active = False
+        session.commit()
+
+    verified_hashes = []
+    original_verify = main.verify_password
+
+    def recording_verify(password, password_hash):
+        verified_hashes.append(password_hash)
+        return original_verify(password, password_hash)
+
+    monkeypatch.setattr(main, "verify_password", recording_verify)
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "test@example.com",
+            "password": "VeryStrongTestPassword!2026",
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid email or password"
+    assert verified_hashes == [stored_hash]

@@ -869,7 +869,9 @@ def login_account(payload: LoginRequest, session: SessionDep, request: Request):
         ) from exc
 
     user = session.scalar(select(User).where(User.email == str(payload.email)))
-    if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else None
+    password_valid = verify_password(payload.password, password_hash)
+    if user is None or not user.is_active or not password_valid:
         try:
             record_failed_login_attempts(
                 session, rate_limit_subjects, settings.login_rate_limit_window_seconds
