@@ -307,3 +307,26 @@ def test_workspace_owner_can_add_existing_admin_and_admin_cannot_grant_roles(cli
     assert another.status_code == 201
     assert denied.status_code == 403
     assert duplicate.status_code == 409
+
+def test_action_number_validation_rejects_unrepresentably_large_integer(client, auth_headers):
+    response = client.post(
+        "/api/v1/actions/requests",
+        headers=auth_headers,
+        json={
+            "action_type": "orders.refund.issue",
+            "target_ref": "order-overflow-001",
+            "summary": "Reject an unrepresentably large refund amount",
+            "inputs": {
+                "order_id": "order-overflow-001",
+                "amount": 10**400,
+                "currency": "USD",
+                "reason": "Validation regression",
+            },
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["errors"] == [
+        "amount: expected a finite positive number"
+    ]
+
