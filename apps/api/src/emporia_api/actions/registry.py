@@ -126,6 +126,16 @@ def _parse_iso_datetime(value: str) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
+def _is_finite_number(value: Any) -> bool:
+    """Return whether a JSON number is finite without overflowing on huge integers."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def validate_action_inputs(action_id: str, inputs: dict[str, Any]) -> list[str]:
     definition = get_action(action_id)
     if definition is None:
@@ -154,12 +164,7 @@ def validate_action_inputs(action_id: str, inputs: dict[str, Any]) -> list[str]:
             if not isinstance(value, int) or isinstance(value, bool):
                 errors.append(f"{key}: expected an integer")
         elif field.kind == "number":
-            if (
-                not isinstance(value, (int, float))
-                or isinstance(value, bool)
-                or not math.isfinite(value)
-                or value <= 0
-            ):
+            if not _is_finite_number(value) or value <= 0:
                 errors.append(f"{key}: expected a finite positive number")
         elif field.kind == "string_array" and (
             not isinstance(value, list)
