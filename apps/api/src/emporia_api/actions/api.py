@@ -333,7 +333,6 @@ def cancel_business_action_request(
         )
         .values(
             status="cancelled",
-            decision_note=payload.note.strip(),
             cancelled_at=utcnow(),
         )
         .execution_options(synchronize_session=False)
@@ -342,7 +341,12 @@ def cancel_business_action_request(
         session.rollback()
         raise HTTPException(status_code=409, detail="This action request was already changed")
     request = _get_action_request(request_id, session, actor)
-    session.add(_audit(actor, "business_action.cancelled", request))
+    cancellation_detail = (
+        f"cancellation_reason:{payload.note.strip()}" if payload.note.strip() else ""
+    )
+    session.add(
+        _audit(actor, "business_action.cancelled", request, cancellation_detail)
+    )
     session.commit()
     session.refresh(request)
     return request
