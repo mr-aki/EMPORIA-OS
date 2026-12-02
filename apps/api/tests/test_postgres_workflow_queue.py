@@ -1,5 +1,5 @@
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+import concurrent.futures
+import threading
 
 import pytest
 from sqlalchemy import select
@@ -34,14 +34,14 @@ def test_two_postgres_workers_cannot_claim_the_same_queued_job(client, auth_head
         session.commit()
         job_id = job.id
 
-    barrier = Barrier(2)
+    barrier = threading.Barrier(2)
 
     def claim(worker_id: str) -> str | None:
         with SessionLocal() as session:
             barrier.wait(timeout=10)
             return claim_next_job(session, worker_id)
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(claim, ("postgres-worker-a", "postgres-worker-b")))
 
     assert results.count(job_id) == 1
