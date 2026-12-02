@@ -23,26 +23,40 @@ def claim_next_job(session: Session, worker_id: str) -> str | None:
         ),
     )
 
-    exhausted = session.scalars(
-        select(BackgroundJob).where(
+    # The conditional UPDATE is the arbitration point for lease exhaustion.
+    # Only the worker that changes a still-running job can emit terminal audit events;
+    # a concurrent cancellation or another recovery worker makes this UPDATE return no row.
+    exhausted = session.execute(
+        update(BackgroundJob)
+        .where(
             BackgroundJob.status == "running",
             BackgroundJob.locked_at.is_not(None),
             BackgroundJob.locked_at <= expired_before,
             BackgroundJob.attempts >= BackgroundJob.max_attempts,
         )
-    ).all()
+        .values(
+            status="failed",
+            last_error="Worker lease expired after the maximum number of attempts",
+            completed_at=now,
+            locked_at=None,
+            locked_by=None,
+            updated_at=now,
+        )
+        .returning(
+            BackgroundJob.id,
+            BackgroundJob.workspace_id,
+            BackgroundJob.actor,
+            BackgroundJob.kind,
+            BackgroundJob.result_id,
+        )
+        .execution_options(synchronize_session=False)
+    ).mappings().all()
     for job in exhausted:
-        job.status = "failed"
-        job.last_error = "Worker lease expired after the maximum number of attempts"
-        job.completed_at = now
-        job.locked_at = None
-        job.locked_by = None
-        job.updated_at = now
-        if job.kind == "workflow":
+        if job["kind"] == "workflow":
             workflow = session.scalar(
                 select(WorkflowRun).where(
-                    WorkflowRun.id == job.result_id,
-                    WorkflowRun.workspace_id == job.workspace_id,
+                    WorkflowRun.id == job["result_id"],
+                    WorkflowRun.workspace_id == job["workspace_id"],
                 )
             )
             if workflow is not None and workflow.status not in {"completed", "failed", "cancelled"}:
@@ -60,18 +74,18 @@ def claim_next_job(session: Session, worker_id: str) -> str | None:
                 workflow.completed_at = now
                 session.add(AuditEvent(
                     workspace_id=workflow.workspace_id,
-                    actor=job.actor,
+                    actor=job["actor"],
                     action="workflow.failed",
                     resource_type="workflow_run",
                     resource_id=workflow.id,
                     detail="worker_lease_exhausted",
                 ))
         session.add(AuditEvent(
-            workspace_id=job.workspace_id,
-            actor=job.actor,
+            workspace_id=job["workspace_id"],
+            actor=job["actor"],
             action="job.failed",
             resource_type="background_job",
-            resource_id=job.id,
+            resource_id=job["id"],
             detail="worker_lease_expired",
         ))
 
