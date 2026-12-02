@@ -4,10 +4,10 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import event, select, update
 
 from emporia_api.config import settings
-from emporia_api.database import SessionLocal
+from emporia_api.database import SessionLocal, engine
 from emporia_api.job_queue import claim_next_job, retry_delay_seconds
 from emporia_api.models import (
     AgentRun,
@@ -394,3 +394,50 @@ def test_worker_executes_multi_query_research_agent_job_end_to_end(
                 )
             ).all()
         )
+
+
+def test_expired_job_recovery_does_not_overwrite_a_concurrent_cancellation(client):
+    expired = utcnow() - timedelta(seconds=settings.worker_lease_seconds + 10)
+    job_id, _, _ = create_job(
+        client,
+        status="running",
+        attempts=2,
+        max_attempts=2,
+        locked_at=expired,
+        locked_by="expired-worker",
+    )
+    injected = False
+
+    def cancel_before_recovery_update(
+        connection, _cursor, statement, _parameters, _context, _executemany
+    ):
+        nonlocal injected
+        normalized = " ".join(statement.lower().split())
+        if not injected and normalized.startswith("update background_jobs"):
+            injected = True
+            # Deterministically model a cancellation winning after the recovery
+            # worker read the expired lease but before it terminalizes the job.
+            connection.execute(
+                update(BackgroundJob)
+                .where(BackgroundJob.id == job_id)
+                .values(status="cancelled")
+            )
+
+    event.listen(engine, "before_cursor_execute", cancel_before_recovery_update)
+    try:
+        with SessionLocal() as session:
+            assert claim_next_job(session, "recovery-worker") is None
+    finally:
+        event.remove(engine, "before_cursor_execute", cancel_before_recovery_update)
+
+    assert injected is True
+    assert get_job(job_id).status == "cancelled"
+    with SessionLocal() as session:
+        failures = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.action == "job.failed",
+                AuditEvent.resource_type == "background_job",
+                AuditEvent.resource_id == job_id,
+            )
+        ).all()
+    assert failures == []
