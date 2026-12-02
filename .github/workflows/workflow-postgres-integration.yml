@@ -1,0 +1,79 @@
+name: Workflow PostgreSQL Concurrency
+
+on:
+  push:
+    branches:
+      - test/postgres-workflow-queue-concurrency-20261202
+  pull_request:
+    branches:
+      - foundation/workflow-cooperative-cancellation-20261127
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-postgres-concurrency-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres:
+    name: PostgreSQL 16 workflow queue concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: emporia_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d emporia_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      EMPORIA_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/emporia_test
+      EMPORIA_API_TOKEN: test-secret
+      EMPORIA_JWT_SECRET: unit-test-jwt-secret-with-at-least-32-chars
+      EMPORIA_ALLOW_REGISTRATION: "true"
+      EMPORIA_WORKSPACE_ID: test-workspace
+      EMPORIA_ENVIRONMENT: test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+      - name: Install API and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Apply all Alembic migrations
+        run: alembic upgrade head
+      - name: Verify workflow migration head
+        run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+          from emporia_api.config import settings
+
+          engine = create_engine(settings.database_url)
+          try:
+              with engine.connect() as connection:
+                  revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
+              assert revision == "0012_workflow_runs", revision
+          finally:
+              engine.dispose()
+          PY
+      - name: Run Ruff
+        run: ruff check src tests
+      - name: Run PostgreSQL workflow and worker regression tests
+        run: pytest -q tests/test_postgres_workflow_queue.py tests/test_workflows.py tests/test_job_queue.py
