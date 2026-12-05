@@ -47,7 +47,7 @@ def test_configured_origin_can_preflight_authenticated_idempotent_requests():
     assert response.headers["access-control-allow-origin"] == "https://app.example.com"
     assert "authorization" in response.headers["access-control-allow-headers"].lower()
     assert "idempotency-key" in response.headers["access-control-allow-headers"].lower()
-    assert response.headers["access-control-allow-credentials"] == "false"
+    assert "access-control-allow-credentials" not in response.headers
 
 
 def test_unconfigured_origins_do_not_install_cors_middleware():
