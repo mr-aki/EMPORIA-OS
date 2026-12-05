@@ -23,7 +23,7 @@ def test_parse_cors_origins_rejects_unsafe_or_malformed_values():
         "https://app.example.com:99999",
         "https://app.example.com:",
         "https://app example.com",
-        r"https://app.example.com\\@evil.example",
+        r"https://app.example.com\@evil.example",
     )
 
     for value in invalid_origins:
