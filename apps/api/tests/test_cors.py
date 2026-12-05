@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -10,20 +11,24 @@ def test_parse_cors_origins_deduplicates_and_ignores_empty_entries():
     ) == ["https://app.example.com", "https://admin.example.com"]
 
 
-def test_parse_cors_origins_rejects_wildcards_paths_and_credentials():
-    for value in (
+def test_parse_cors_origins_rejects_unsafe_or_malformed_values():
+    invalid_origins = (
         "*",
+        "https://*.example.com",
         "https://app.example.com/path",
+        "https://app.example.com?debug=true",
+        "https://app.example.com#fragment",
         "https://user:password@app.example.com",
         "javascript://app.example.com",
         "https://app.example.com:99999",
-    ):
-        try:
+        "https://app.example.com:",
+        "https://app example.com",
+        r"https://app.example.com\\@evil.example",
+    )
+
+    for value in invalid_origins:
+        with pytest.raises(ValueError, match="Invalid CORS origin"):
             parse_cors_origins(value)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"Expected invalid CORS origin to be rejected: {value}")
 
 
 def test_configured_origin_can_preflight_authenticated_idempotent_requests():
