@@ -24,6 +24,7 @@ from emporia_api.concurrency import (
     reserve_execution_slot,
 )
 from emporia_api.config import settings
+from emporia_api.cors import install_cors_middleware
 from emporia_api.database import get_session
 from emporia_api.finance.frankfurter import (
     FrankfurterClient,
@@ -108,6 +109,7 @@ from emporia_api.skills.registry import get_skill, list_skills, validate_skill_i
 from emporia_api.usage import router as usage_router
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
+install_cors_middleware(app, settings.cors_origins)
 app.include_router(usage_router)
 app.include_router(actions_router)
 SessionDep = Annotated[Session, Depends(get_session)]

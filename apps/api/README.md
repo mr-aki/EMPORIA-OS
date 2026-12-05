@@ -84,6 +84,8 @@ The included Compose defaults are for local development only. Replace every exam
 
 All settings use the EMPORIA_ prefix.
 
+For a separately hosted browser client, set `EMPORIA_CORS_ORIGINS` to a comma-separated list of exact origins, for example `https://app.example.com,https://admin.example.com`. Leave it empty for same-origin deployments. Wildcards, paths, queries, fragments, credentials, and malformed ports are rejected; credentialed CORS is disabled. Docker Compose forwards this setting to the API service.
+
 | Setting | Purpose |
 |---|---|
 | EMPORIA_DATABASE_URL | SQLAlchemy database URL; defaults to local SQLite |
@@ -92,6 +94,7 @@ All settings use the EMPORIA_ prefix.
 | EMPORIA_JWT_ISSUER | JWT issuer claim; defaults to emporia-os |
 | EMPORIA_JWT_ACCESS_TOKEN_MINUTES | Access-token lifetime; defaults to 60 minutes |
 | EMPORIA_ALLOW_REGISTRATION | Explicit opt-in for account registration; defaults to false |
+| EMPORIA_CORS_ORIGINS | Optional comma-separated HTTP(S) origins for separately hosted browser clients; leave empty for same-origin deployments |
 | EMPORIA_API_TOKEN | Development-only compatibility token for the original single-workspace setup |
 | EMPORIA_LOGIN_ATTEMPTS_PER_EMAIL_WINDOW | Failed login attempts per normalized email in the fixed window; defaults to 5 |
 | EMPORIA_LOGIN_ATTEMPTS_PER_IP_WINDOW | Failed login attempts per direct client IP in the fixed window; defaults to 30 |
