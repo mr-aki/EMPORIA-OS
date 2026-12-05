@@ -69,3 +69,23 @@ def test_unconfigured_origins_do_not_install_cors_middleware():
     )
     assert response.status_code == 200
     assert "access-control-allow-origin" not in response.headers
+
+def test_unlisted_origin_is_denied_cors_preflight():
+    application = FastAPI()
+    install_cors_middleware(application, "https://app.example.com")
+
+    @application.post("/resource")
+    def create_resource():
+        return {"created": True}
+
+    response = TestClient(application).options(
+        "/resource",
+        headers={
+            "Origin": "https://attacker.example.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
