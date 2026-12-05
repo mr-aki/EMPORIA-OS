@@ -16,8 +16,7 @@ def parse_cors_origins(value: str) -> list[str]:
         try:
             parsed = urlsplit(origin)
             hostname = parsed.hostname
-            # Accessing .port validates malformed and out-of-range ports.
-            parsed.port
+            port = parsed.port
         except ValueError as exc:
             raise ValueError(f"Invalid CORS origin: {origin!r}") from exc
         if (
@@ -28,7 +27,11 @@ def parse_cors_origins(value: str) -> list[str]:
             or parsed.path
             or parsed.query
             or parsed.fragment
-            or origin == "*"
+            or parsed.netloc.endswith(":")
+            or "*" in hostname
+            or any(character.isspace() for character in origin)
+            or "\\" in origin
+            or (port is not None and not 0 <= port <= 65535)
         ):
             raise ValueError(f"Invalid CORS origin: {origin!r}")
         if origin not in origins:
