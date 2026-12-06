@@ -191,3 +191,27 @@ def test_compatible_gateway_rejects_credentialed_base_url():
 
     with pytest.raises(ProviderRequestError, match="absolute HTTP"):
         asyncio.run(gateway.complete(request))
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://model-server:99999/v1",
+        "http://model-server:/v1",
+        "http://user@model-server/v1",
+        "http://@model-server/v1",
+        "http://model server/v1",
+        r"http://model-server\\@attacker.example/v1",
+        "http://[::1/v1",
+    ],
+)
+def test_compatible_gateway_rejects_malformed_or_credentialed_base_urls(base_url):
+    gateway = ProviderGateway(make_config(openai_compatible_base_url=base_url))
+    request = ChatCompletionRequest(
+        provider="openai-compatible",
+        model="local-model",
+        messages=[{"role": "user", "content": "Hello"}],
+    )
+
+    with pytest.raises(ProviderRequestError, match="absolute HTTP"):
+        asyncio.run(gateway.complete(request))
