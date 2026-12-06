@@ -232,17 +232,27 @@ class ProviderGateway:
 
     def _compatible_request(self, request: ChatCompletionRequest):
         base_url = self.config.openai_compatible_base_url
-        parts = urlsplit(base_url or "")
+        try:
+            parts = urlsplit(base_url or "")
+            hostname = parts.hostname
+            port = parts.port
+        except ValueError as exc:
+            raise ProviderRequestError(
+                "OpenAI-compatible base URL must be a valid absolute HTTP(S) URL"
+            ) from exc
         if (
-            parts.scheme not in {"http", "https"}
-            or not parts.hostname
-            or parts.username
-            or parts.password
+            parts.scheme.lower() not in {"http", "https"}
+            or not hostname
+            or "@" in parts.netloc
             or parts.query
             or parts.fragment
+            or parts.netloc.endswith(":")
+            or any(character.isspace() for character in base_url or "")
+            or "\\" in (base_url or "")
+            or (port is not None and not 1 <= port <= 65535)
         ):
             raise ProviderRequestError(
-                "OpenAI-compatible base URL must be an absolute HTTP(S) URL without credentials"
+                "OpenAI-compatible base URL must be a valid absolute HTTP(S) URL without credentials"
             )
         key = self._secret(self.config.openai_compatible_api_key)
         headers = {"Content-Type": "application/json"}
