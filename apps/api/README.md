@@ -106,6 +106,8 @@ All settings use the EMPORIA_ prefix.
 | EMPORIA_BRAVE_SEARCH_API_KEY | Optional Brave Search LLM Context API key |
 | EMPORIA_AGENT_MAX_OUTPUT_TOKENS | Server-side per-agent response ceiling; defaults to 2048 and must be 1–4096 |
 | EMPORIA_SKILL_MAX_OUTPUT_TOKENS | Server-side per-skill response ceiling; defaults to 2048 and must be 1–4096 |
+| EMPORIA_CHAT_MAX_OUTPUT_TOKENS | Server-side maximum output tokens for direct AI chat; defaults to 2048 (1–4096) |
+| EMPORIA_CHAT_REQUESTS_PER_MINUTE | Direct AI chat requests allowed per workspace per UTC minute; defaults to 20 (1–600) |
 | EMPORIA_AGENT_RUNS_PER_MINUTE | Maximum new agent runs per workspace per UTC minute; defaults to 10 (1–600) |
 | EMPORIA_SKILL_RUNS_PER_MINUTE | Maximum new skill runs per workspace per UTC minute; defaults to 20 (1–600) |
 | EMPORIA_AGENT_MAX_CONCURRENT_RUNS | Maximum simultaneous active agent runs per workspace; defaults to 3 (1–100) |
@@ -223,7 +225,7 @@ New agent and skill runs are limited independently for each authenticated worksp
 
 The limiter uses an atomic database upsert and a single counter row per workspace/execution type, so the count is shared by API workers using the same SQLite or PostgreSQL database. When a workspace reaches its ceiling, the endpoint returns HTTP 429 with a `Retry-After` header. A matching idempotent replay does not consume another slot. New runs that later fail at a provider still consume a slot, as they were accepted execution attempts.
 
-This is a fixed-window request limiter for agent and skill runs. It is not a simultaneous-running-job cap, a monthly token budget, or a limiter for the general `/api/v1/ai/chat` endpoint. Keep clocks synchronized across database clients because minute windows are based on UTC wall-clock time.
+This is a fixed-window request limiter for agent and skill runs. Direct `/api/v1/ai/chat` requests use a separate workspace-wide bucket configured by `EMPORIA_CHAT_REQUESTS_PER_MINUTE`; the default is 20 requests per UTC minute. Admission is committed before the provider call, so provider failures still consume a slot. Direct chat output is bounded by `EMPORIA_CHAT_MAX_OUTPUT_TOKENS` (default 2048). Chat requests are not yet persisted in the agent/skill usage ledger and are not included in its monthly output-token budget or cost estimates. Keep clocks synchronized across database clients because minute windows are based on UTC wall-clock time.
 
 ### Workspace concurrent execution limits
 

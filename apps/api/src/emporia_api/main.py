@@ -233,8 +233,35 @@ async def complete_ai_chat(
     session: SessionDep,
     actor: AuthDep,
 ):
-    require_write_access(actor)
     """Send a bounded, authenticated chat request to a configured server-side provider."""
+    require_write_access(actor)
+    if payload.max_tokens > settings.chat_max_output_tokens:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Requested max_tokens exceeds the server AI chat output limit "
+                f"of {settings.chat_max_output_tokens}"
+            ),
+        )
+
+    try:
+        consume_workspace_rate_limit(
+            session,
+            actor.workspace_id,
+            "chat",
+            settings.chat_requests_per_minute,
+        )
+        # Persist the admission before awaiting the provider so failed requests
+        # cannot repeatedly bypass the workspace limit.
+        session.commit()
+    except RateLimitExceeded as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=429,
+            detail="Workspace AI chat request rate limit reached",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
     try:
         reply = await provider_gateway.complete(payload)
     except ProviderNotConfigured as exc:
