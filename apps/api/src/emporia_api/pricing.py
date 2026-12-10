@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -51,7 +51,7 @@ def settle_run_cost(
     try:
         input_rate_decimal = Decimal(str(input_rate))
         output_rate_decimal = Decimal(str(output_rate))
-    except (InvalidOperation, TypeError, ValueError):
+    except (DecimalException, TypeError, ValueError):
         run.estimated_cost_usd = None
         return None
 
@@ -64,10 +64,15 @@ def settle_run_cost(
         run.estimated_cost_usd = None
         return None
 
-    amount = (
-        Decimal(prompt_tokens) * input_rate_decimal
-        + Decimal(completion_tokens) * output_rate_decimal
-    ) / Decimal(1_000_000)
+    try:
+        amount = (
+            Decimal(prompt_tokens) * input_rate_decimal
+            + Decimal(completion_tokens) * output_rate_decimal
+        ) / Decimal(1_000_000)
+    except DecimalException:
+        run.estimated_cost_usd = None
+        return None
+
     if not amount.is_finite():
         run.estimated_cost_usd = None
         return None
