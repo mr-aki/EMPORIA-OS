@@ -47,15 +47,15 @@ def test_settle_run_cost_marks_invalid_usage_unpriced(
 @pytest.mark.parametrize(
     ("input_rate", "output_rate"),
     [
-        (Decimal("-0.01"), Decimal("1")),
-        (Decimal("NaN"), Decimal("1")),
-        (Decimal("Infinity"), Decimal("1")),
+        (Decimal("-0.01"), Decimal(1)),
+        (Decimal("NaN"), Decimal(1)),
+        (Decimal("Infinity"), Decimal(1)),
         ("not-a-rate", "1"),
-        (None, Decimal("1")),
-        (Decimal("1"), None),
+        (None, Decimal(1)),
+        (Decimal(1), None),
     ],
 )
-def test_settle_run_cost_marks_invalid_price_snapshots_unpriced(
+def test_settle_run_cost_marks_invalid_price_snapshots(
     input_rate, output_rate
 ):
     run = make_run(input_rate, output_rate)
@@ -65,7 +65,14 @@ def test_settle_run_cost_marks_invalid_price_snapshots_unpriced(
 
 
 def test_settle_run_cost_accepts_zero_rates_and_zero_usage():
-    run = make_run(Decimal("0"), Decimal("0"))
+    run = make_run(Decimal(0), Decimal(0))
 
-    assert settle_run_cost(run, 0, 0) == Decimal("0")
-    assert run.estimated_cost_usd == Decimal("0")
+    assert settle_run_cost(run, 0, 0) == Decimal(0)
+    assert run.estimated_cost_usd == Decimal(0)
+
+
+def test_settle_run_cost_marks_decimal_overflow_unpriced():
+    run = make_run()
+
+    assert settle_run_cost(run, 10**1_000_000, 0) is None
+    assert run.estimated_cost_usd is None
