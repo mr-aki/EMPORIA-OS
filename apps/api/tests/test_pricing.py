@@ -6,11 +6,11 @@ import pytest
 from emporia_api.pricing import settle_run_cost
 
 
-def make_run(input_rate=Decimal("2"), output_rate=Decimal("8")):
+def make_run(input_rate=Decimal(2), output_rate=Decimal(8)):
     return SimpleNamespace(
         input_price_usd_per_million_tokens=input_rate,
         output_price_usd_per_million_tokens=output_rate,
-        estimated_cost_usd=Decimal("99"),
+        estimated_cost_usd=Decimal(99),
     )
 
 
