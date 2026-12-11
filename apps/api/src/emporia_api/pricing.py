@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal, DecimalException, InvalidOperation
+from decimal import Decimal, DecimalException
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
