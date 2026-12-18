@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from emporia_api.auth import Principal, get_current_principal
 from emporia_api.database import get_session
-from emporia_api.models import AgentRun, AuditEvent, SkillRun, WorkspaceModelPrice, utcnow
+from emporia_api.models import AgentRun, AuditEvent, ChatRun, SkillRun, WorkspaceModelPrice, utcnow
 from emporia_api.output_budgets import (
     get_workspace_output_budget_state,
     set_workspace_output_budget,
@@ -210,19 +210,20 @@ def get_usage_summary(
     skill_totals, skill_breakdown, skill_daily = _aggregate(
         session, SkillRun, actor.workspace_id, "skill", start_date, end_date
     )
+    chat_totals, chat_breakdown, chat_daily = _aggregate(
+        session, ChatRun, actor.workspace_id, "chat", start_date, end_date
+    )
     totals = UsageTotals(
-        runs=agent_totals.runs + skill_totals.runs,
-        completed_runs=agent_totals.completed_runs + skill_totals.completed_runs,
-        failed_runs=agent_totals.failed_runs + skill_totals.failed_runs,
-        running_runs=agent_totals.running_runs + skill_totals.running_runs,
-        prompt_tokens=agent_totals.prompt_tokens + skill_totals.prompt_tokens,
-        completion_tokens=(
-            agent_totals.completion_tokens + skill_totals.completion_tokens
-        ),
-        total_tokens=agent_totals.total_tokens + skill_totals.total_tokens,
+        runs=agent_totals.runs + skill_totals.runs + chat_totals.runs,
+        completed_runs=agent_totals.completed_runs + skill_totals.completed_runs + chat_totals.completed_runs,
+        failed_runs=agent_totals.failed_runs + skill_totals.failed_runs + chat_totals.failed_runs,
+        running_runs=agent_totals.running_runs + skill_totals.running_runs + chat_totals.running_runs,
+        prompt_tokens=agent_totals.prompt_tokens + skill_totals.prompt_tokens + chat_totals.prompt_tokens,
+        completion_tokens=agent_totals.completion_tokens + skill_totals.completion_tokens + chat_totals.completion_tokens,
+        total_tokens=agent_totals.total_tokens + skill_totals.total_tokens + chat_totals.total_tokens,
     )
     daily_map: dict[date, UsageTotals] = {}
-    for item in agent_daily + skill_daily:
+    for item in agent_daily + skill_daily + chat_daily:
         aggregate = daily_map.setdefault(item.date, UsageTotals())
         aggregate.runs += item.runs
         aggregate.completed_runs += item.completed_runs
@@ -239,8 +240,8 @@ def get_usage_summary(
         start_date=start_date,
         end_date=end_date,
         totals=totals,
-        by_execution_type={"agent": agent_totals, "skill": skill_totals},
-        by_provider_model=agent_breakdown + skill_breakdown,
+        by_execution_type={"agent": agent_totals, "skill": skill_totals, "chat": chat_totals},
+        by_provider_model=agent_breakdown + skill_breakdown + chat_breakdown,
         by_day=by_day,
     )
 
@@ -568,8 +569,11 @@ def get_cost_summary(
     skill_totals, skill_breakdown, skill_daily = _cost_aggregate(
         session, SkillRun, actor.workspace_id, "skill", start_date, end_date
     )
+    chat_totals, chat_breakdown, chat_daily = _cost_aggregate(
+        session, ChatRun, actor.workspace_id, "chat", start_date, end_date
+    )
     daily_map: dict[date, CostTotals] = {}
-    for item in agent_daily + skill_daily:
+    for item in agent_daily + skill_daily + chat_daily:
         current = daily_map.setdefault(item.date, CostTotals())
         daily_map[item.date] = _add_cost_totals(
             current,
@@ -583,9 +587,9 @@ def get_cost_summary(
     return CostSummary(
         start_date=start_date,
         end_date=end_date,
-        totals=_add_cost_totals(agent_totals, skill_totals),
-        by_execution_type={"agent": agent_totals, "skill": skill_totals},
-        by_provider_model=agent_breakdown + skill_breakdown,
+        totals=_add_cost_totals(_add_cost_totals(agent_totals, skill_totals), chat_totals),
+        by_execution_type={"agent": agent_totals, "skill": skill_totals, "chat": chat_totals},
+        by_provider_model=agent_breakdown + skill_breakdown + chat_breakdown,
         by_day=[
             DailyCost(date=day, **totals.model_dump())
             for day, totals in sorted(daily_map.items())
