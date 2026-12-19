@@ -68,7 +68,6 @@ def test_ai_provider_catalog_requires_auth_and_never_exposes_secrets(client, aut
 
 
 def test_ai_chat_persists_usage_cost_and_workspace_summary(client, auth_headers, monkeypatch):
-    from decimal import Decimal
     from emporia_api.providers import ProviderReply
 
     configured = client.put(
