@@ -47,6 +47,7 @@ from emporia_api.models import (
     AgentRun,
     AuditEvent,
     BackgroundJob,
+    ChatRun,
     SkillRun,
     User,
     Venture,
@@ -233,7 +234,7 @@ async def complete_ai_chat(
     session: SessionDep,
     actor: AuthDep,
 ):
-    """Send a bounded, authenticated chat request to a configured server-side provider."""
+    """Send bounded chat and persist workspace usage without storing message content."""
     require_write_access(actor)
     if payload.max_tokens > settings.chat_max_output_tokens:
         raise HTTPException(
@@ -251,8 +252,6 @@ async def complete_ai_chat(
             "chat",
             settings.chat_requests_per_minute,
         )
-        # Persist the admission before awaiting the provider so failed requests
-        # cannot repeatedly bypass the workspace limit.
         session.commit()
     except RateLimitExceeded as exc:
         session.rollback()
@@ -262,20 +261,71 @@ async def complete_ai_chat(
             headers={"Retry-After": str(exc.retry_after)},
         ) from exc
 
+    run = ChatRun(
+        workspace_id=actor.workspace_id,
+        actor_user_id=actor.user_id,
+        provider=payload.provider,
+        model=payload.model,
+        status="running",
+    )
+    snapshot_model_price(session, run)
+    session.add(run)
+    session.flush()
+    session.add(AuditEvent(
+        workspace_id=actor.workspace_id,
+        actor=actor.user_id,
+        action="ai.chat.started",
+        resource_type="ai_chat_run",
+        resource_id=run.id,
+        detail=f"{payload.provider}:{payload.model}",
+    ))
+    session.commit()
+
     try:
         reply = await provider_gateway.complete(payload)
     except ProviderNotConfigured as exc:
+        run.status = "failed"
+        run.completed_at = utcnow()
+        session.add(AuditEvent(
+            workspace_id=actor.workspace_id,
+            actor=actor.user_id,
+            action="ai.chat.failed",
+            resource_type="ai_chat_run",
+            resource_id=run.id,
+            detail="provider_not_configured",
+        ))
+        session.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ProviderRequestError as exc:
+        run.status = "failed"
+        run.completed_at = utcnow()
+        session.add(AuditEvent(
+            workspace_id=actor.workspace_id,
+            actor=actor.user_id,
+            action="ai.chat.failed",
+            resource_type="ai_chat_run",
+            resource_id=run.id,
+            detail="provider_request_failed",
+        ))
+        session.commit()
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    run.provider = reply.provider
+    run.model = reply.model
+    run.prompt_tokens = reply.prompt_tokens
+    run.completion_tokens = reply.completion_tokens
+    run.total_tokens = reply.total_tokens
+    run.provider_request_id = reply.request_id
+    run.status = "completed"
+    run.completed_at = utcnow()
+    settle_run_cost(run, reply.prompt_tokens, reply.completion_tokens)
     session.add(AuditEvent(
         workspace_id=actor.workspace_id,
         actor=actor.user_id,
         action="ai.chat.completed",
-        resource_type="ai_provider",
-        resource_id=payload.provider,
-        detail=f"{payload.provider}:{payload.model}",
+        resource_type="ai_chat_run",
+        resource_id=run.id,
+        detail=f"{reply.provider}:{reply.model}",
     ))
     session.commit()
 

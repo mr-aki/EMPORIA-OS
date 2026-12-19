@@ -67,6 +67,69 @@ def test_ai_provider_catalog_requires_auth_and_never_exposes_secrets(client, aut
     assert all("api_key" not in item and "secret" not in item for item in providers)
 
 
+def test_ai_chat_persists_usage_cost_and_workspace_summary(client, auth_headers, monkeypatch):
+    from emporia_api.providers import ProviderReply
+
+    configured = client.put(
+        "/api/v1/usage/pricing/openai/gpt-5",
+        headers=auth_headers,
+        json={"input_usd_per_million_tokens": "2", "output_usd_per_million_tokens": "8"},
+    )
+    assert configured.status_code == 200, configured.text
+
+    class FakeGateway:
+        async def complete(self, request):
+            return ProviderReply(
+                provider="openai", model="gpt-5", content="A concise answer.",
+                prompt_tokens=120, completion_tokens=40, total_tokens=160,
+                request_id="req_chat_accounting",
+            )
+
+    monkeypatch.setattr("emporia_api.main.provider_gateway", FakeGateway())
+    response = client.post(
+        "/api/v1/ai/chat",
+        headers=auth_headers,
+        json={"provider": "openai", "model": "gpt-5",
+              "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["usage"]["total_tokens"] == 160
+
+    usage = client.get("/api/v1/usage/summary", headers=auth_headers).json()
+    assert usage["by_execution_type"]["chat"]["runs"] == 1
+    assert usage["by_execution_type"]["chat"]["total_tokens"] == 160
+    assert usage["totals"]["total_tokens"] == 160
+
+    costs = client.get("/api/v1/usage/costs", headers=auth_headers).json()
+    assert costs["by_execution_type"]["chat"]["priced_runs"] == 1
+    assert Decimal(costs["by_execution_type"]["chat"]["estimated_cost_usd"]) == Decimal("0.00056")
+    assert costs["totals"]["runs"] == 1
+
+
+def test_ai_chat_records_failed_attempt_without_persisting_prompt(client, auth_headers, monkeypatch):
+    from emporia_api.database import SessionLocal
+    from emporia_api.models import ChatRun
+    from emporia_api.providers import ProviderRequestError
+
+    class FailedGateway:
+        async def complete(self, request):
+            raise ProviderRequestError("upstream unavailable")
+
+    monkeypatch.setattr("emporia_api.main.provider_gateway", FailedGateway())
+    response = client.post(
+        "/api/v1/ai/chat",
+        headers=auth_headers,
+        json={"provider": "openai", "model": "gpt-5",
+              "messages": [{"role": "user", "content": "private prompt"}]},
+    )
+    assert response.status_code == 502
+    with SessionLocal() as session:
+        run = session.query(ChatRun).one()
+        assert run.status == "failed"
+        assert run.prompt_tokens is None
+        assert run.estimated_cost_usd is None
+
+
 def test_ai_chat_returns_clear_setup_error_when_provider_is_not_configured(client, auth_headers):
     response = client.post(
         "/api/v1/ai/chat",
