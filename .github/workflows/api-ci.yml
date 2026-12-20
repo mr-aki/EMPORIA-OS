@@ -3,8 +3,9 @@ name: API CI
 on:
   push:
     branches: [main, "foundation/**"]
+  # Validate every PR, including stacked feature/security branches. Restricting
+  # this event to main/foundation silently skipped PRs targeting other open PRs.
   pull_request:
-    branches: [main, "foundation/**"]
 
 permissions:
   contents: read
