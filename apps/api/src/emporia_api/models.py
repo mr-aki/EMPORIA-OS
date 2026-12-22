@@ -153,6 +153,8 @@ class ChatRun(Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    requested_max_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    budget_charged_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     input_price_usd_per_million_tokens: Mapped[Decimal | None] = mapped_column(Numeric(20, 10), nullable=True)
     output_price_usd_per_million_tokens: Mapped[Decimal | None] = mapped_column(Numeric(20, 10), nullable=True)
     estimated_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(30, 16), nullable=True)

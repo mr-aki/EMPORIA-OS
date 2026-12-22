@@ -252,7 +252,22 @@ async def complete_ai_chat(
             "chat",
             settings.chat_requests_per_minute,
         )
-        session.commit()
+        enforce_workspace_output_budget(
+            session, actor.workspace_id, payload.max_tokens
+        )
+    except OutputTokenBudgetExceeded as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "message": "Workspace monthly output-token budget exceeded",
+                "limit": exc.limit,
+                "used": exc.used,
+                "reserved": exc.reserved,
+                "requested": exc.requested,
+            },
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except RateLimitExceeded as exc:
         session.rollback()
         raise HTTPException(
@@ -267,6 +282,7 @@ async def complete_ai_chat(
         provider=payload.provider,
         model=payload.model,
         status="running",
+        requested_max_tokens=payload.max_tokens,
     )
     snapshot_model_price(session, run)
     session.add(run)
@@ -297,6 +313,9 @@ async def complete_ai_chat(
         session.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ProviderRequestError as exc:
+        # The provider may have accepted and processed the request before the
+        # transport failed; conservatively settle the reserved output allowance.
+        run.budget_charged_tokens = run.requested_max_tokens
         run.status = "failed"
         run.completed_at = utcnow()
         session.add(AuditEvent(
@@ -315,6 +334,7 @@ async def complete_ai_chat(
     run.prompt_tokens = reply.prompt_tokens
     run.completion_tokens = reply.completion_tokens
     run.total_tokens = reply.total_tokens
+    run.budget_charged_tokens = reply.completion_tokens or 0
     run.provider_request_id = reply.request_id
     run.status = "completed"
     run.completed_at = utcnow()

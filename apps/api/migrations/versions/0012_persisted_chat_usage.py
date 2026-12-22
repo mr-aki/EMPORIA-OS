@@ -21,6 +21,8 @@ def upgrade() -> None:
         sa.Column("prompt_tokens", sa.Integer(), nullable=True),
         sa.Column("completion_tokens", sa.Integer(), nullable=True),
         sa.Column("total_tokens", sa.Integer(), nullable=True),
+        sa.Column("requested_max_tokens", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("budget_charged_tokens", sa.Integer(), server_default="0", nullable=False),
         sa.Column("input_price_usd_per_million_tokens", sa.Numeric(20, 10), nullable=True),
         sa.Column("output_price_usd_per_million_tokens", sa.Numeric(20, 10), nullable=True),
         sa.Column("estimated_cost_usd", sa.Numeric(30, 16), nullable=True),

@@ -436,3 +436,122 @@ def test_output_budget_reads_are_authenticated_and_workspace_scoped(
     assert other_state.json()["configured"] is False
     assert other_state.json()["monthly_output_token_limit"] is None
     assert other_state.json()["available_output_tokens"] is None
+
+
+
+def test_direct_chat_reserves_then_settles_monthly_output_budget(
+    client, auth_headers, monkeypatch
+):
+    configured = client.put(
+        "/api/v1/usage/budget",
+        headers=auth_headers,
+        json={"monthly_output_tokens": 50},
+    )
+    assert configured.status_code == 200
+    calls = []
+
+    class FakeGateway:
+        async def complete(self, request):
+            calls.append(request)
+            return ProviderReply(
+                provider="openai", model="gpt-5", content="A short answer.",
+                prompt_tokens=20, completion_tokens=15, total_tokens=35,
+                request_id="chat-budget-success",
+            )
+
+    monkeypatch.setattr("emporia_api.main.provider_gateway", FakeGateway())
+    completed = client.post(
+        "/api/v1/ai/chat", headers=auth_headers,
+        json={
+            "provider": "openai", "model": "gpt-5", "max_tokens": 40,
+            "messages": [{"role": "user", "content": "Summarize demand."}],
+        },
+    )
+    assert completed.status_code == 200, completed.text
+    state = client.get("/api/v1/usage/budget", headers=auth_headers).json()
+    assert state["used_output_tokens"] == 15
+    assert state["reserved_output_tokens"] == 0
+    assert state["available_output_tokens"] == 35
+
+    blocked = client.post(
+        "/api/v1/ai/chat", headers=auth_headers,
+        json={
+            "provider": "openai", "model": "gpt-5", "max_tokens": 36,
+            "messages": [{"role": "user", "content": "Another request."}],
+        },
+    )
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"]["message"] == (
+        "Workspace monthly output-token budget exceeded"
+    )
+    assert blocked.json()["detail"]["used"] == 15
+    assert blocked.json()["detail"]["requested"] == 36
+    assert len(calls) == 1
+
+
+def test_direct_chat_provider_transport_failure_conservatively_charges_reservation(
+    client, auth_headers, monkeypatch
+):
+    assert client.put(
+        "/api/v1/usage/budget", headers=auth_headers,
+        json={"monthly_output_tokens": 40},
+    ).status_code == 200
+
+    class FailingGateway:
+        async def complete(self, request):
+            raise ProviderRequestError("upstream timed out after submission")
+
+    monkeypatch.setattr("emporia_api.main.provider_gateway", FailingGateway())
+    failed = client.post(
+        "/api/v1/ai/chat", headers=auth_headers,
+        json={
+            "provider": "openai", "model": "gpt-5", "max_tokens": 30,
+            "messages": [{"role": "user", "content": "Private request."}],
+        },
+    )
+    assert failed.status_code == 502
+    state = client.get("/api/v1/usage/budget", headers=auth_headers).json()
+    assert state["used_output_tokens"] == 30
+    assert state["reserved_output_tokens"] == 0
+    assert state["available_output_tokens"] == 10
+
+
+def test_direct_chat_and_agent_runs_share_monthly_output_budget(
+    client, auth_headers, monkeypatch
+):
+    assert client.put(
+        "/api/v1/usage/budget", headers=auth_headers,
+        json={"monthly_output_tokens": 50},
+    ).status_code == 200
+
+    class FakeGateway:
+        def configured(self, provider):
+            return True
+
+        async def complete(self, request):
+            return ProviderReply(
+                provider="openai", model="gpt-5", content="Budgeted.",
+                prompt_tokens=10, completion_tokens=20, total_tokens=30,
+                request_id="shared-chat-agent-budget",
+            )
+
+    monkeypatch.setattr("emporia_api.main.provider_gateway", FakeGateway())
+    chat = client.post(
+        "/api/v1/ai/chat", headers=auth_headers,
+        json={
+            "provider": "openai", "model": "gpt-5", "max_tokens": 30,
+            "messages": [{"role": "user", "content": "First."}],
+        },
+    )
+    assert chat.status_code == 200, chat.text
+    blocked = client.post(
+        "/api/v1/agents/commerce-strategist/runs", headers=auth_headers,
+        json={
+            "provider": "openai", "model": "gpt-5", "task": "Second.",
+            "max_tokens": 31,
+        },
+    )
+    assert blocked.status_code == 429
+    state = client.get("/api/v1/usage/budget", headers=auth_headers).json()
+    assert state["used_output_tokens"] == 20
+    assert state["reserved_output_tokens"] == 0
