@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from emporia_api.models import (
     AgentRun,
+    ChatRun,
     SkillRun,
     Workspace,
     WorkspaceOutputTokenBudget,
@@ -47,7 +48,7 @@ def month_window(now: datetime | None = None) -> tuple[datetime, datetime]:
 
 def _usage_for_model(
     session: Session,
-    run_model: type[AgentRun] | type[SkillRun],
+    run_model: type[AgentRun] | type[SkillRun] | type[ChatRun],
     workspace_id: str,
     period_start: datetime,
     period_end: datetime,
@@ -93,8 +94,11 @@ def get_workspace_output_budget_state(
     skill_used, skill_reserved = _usage_for_model(
         session, SkillRun, workspace_id, period_start, period_end
     )
-    used = agent_used + skill_used
-    reserved = agent_reserved + skill_reserved
+    chat_used, chat_reserved = _usage_for_model(
+        session, ChatRun, workspace_id, period_start, period_end
+    )
+    used = agent_used + skill_used + chat_used
+    reserved = agent_reserved + skill_reserved + chat_reserved
     limit = policy.monthly_output_token_limit if policy is not None else None
     available = max(0, limit - used - reserved) if limit is not None else None
     return {
