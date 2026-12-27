@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import case, func, select, update
@@ -6,8 +6,10 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from emporia_api.config import settings
 from emporia_api.models import (
     AgentRun,
+    AuditEvent,
     ChatRun,
     SkillRun,
     Workspace,
@@ -76,12 +78,65 @@ def _usage_for_model(
     return int(result[0] or 0), int(result[1] or 0)
 
 
+def recover_expired_chat_runs(
+    session: Session,
+    workspace_id: str,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Fail abandoned direct-chat calls and conservatively settle their reservation.
+
+    ProviderGateway has a bounded 60-second HTTP timeout. The longer configured
+    execution lease allows process scheduling and response persistence headroom.
+    The conditional UPDATE is the concurrency arbitration point: a chat that
+    completed first is never overwritten by recovery.
+    """
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    session.execute(
+        update(Workspace)
+        .where(Workspace.id == workspace_id)
+        .values(name=Workspace.name)
+    )
+    expired_ids = session.execute(
+        update(ChatRun)
+        .where(
+            ChatRun.workspace_id == workspace_id,
+            ChatRun.status == "running",
+            ChatRun.created_at
+            <= current - timedelta(seconds=settings.execution_lease_seconds),
+        )
+        .values(
+            status="failed",
+            completed_at=current,
+            budget_charged_tokens=ChatRun.requested_max_tokens,
+        )
+        .returning(ChatRun.id)
+    ).scalars().all()
+    if not expired_ids:
+        return 0
+
+    session.add_all(
+        AuditEvent(
+            workspace_id=workspace_id,
+            actor="system",
+            action="ai.chat.failed",
+            resource_type="ai_chat_run",
+            resource_id=run_id,
+            detail="execution_lease_expired",
+            created_at=current,
+        )
+        for run_id in expired_ids
+    )
+    return len(expired_ids)
+
+
 def get_workspace_output_budget_state(
     session: Session,
     workspace_id: str,
     *,
     now: datetime | None = None,
 ) -> dict[str, int | bool | date | None]:
+    recover_expired_chat_runs(session, workspace_id, now=now)
     period_start, period_end = month_window(now)
     policy = session.scalar(
         select(WorkspaceOutputTokenBudget).where(
@@ -133,6 +188,7 @@ def enforce_workspace_output_budget(
         .where(Workspace.id == workspace_id)
         .values(name=Workspace.name)
     )
+    recover_expired_chat_runs(session, workspace_id, now=current)
     policy_table = WorkspaceOutputTokenBudget.__table__
     lock_result = session.execute(
         update(policy_table)
