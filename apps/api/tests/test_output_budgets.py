@@ -602,3 +602,50 @@ def test_expired_chat_execution_is_failed_and_reservation_is_conservatively_char
             action="ai.chat.failed",
         ).one()
         assert event.detail == "execution_lease_expired"
+
+
+
+def test_recovery_does_not_rewrite_an_already_completed_chat(
+    client, auth_headers
+):
+    assert client.put(
+        "/api/v1/usage/budget",
+        headers=auth_headers,
+        json={"monthly_output_tokens": 100},
+    ).status_code == 200
+
+    completed_at = utcnow() - timedelta(seconds=600)
+    with SessionLocal() as session:
+        membership = session.query(WorkspaceMembership).one()
+        run = ChatRun(
+            workspace_id=membership.workspace_id,
+            actor_user_id=membership.user_id,
+            provider="openai",
+            model="gpt-5",
+            status="completed",
+            requested_max_tokens=40,
+            completion_tokens=12,
+            budget_charged_tokens=12,
+            created_at=completed_at,
+            completed_at=completed_at,
+        )
+        session.add(run)
+        session.commit()
+        run_id = run.id
+
+    state = client.get("/api/v1/usage/budget", headers=auth_headers)
+    assert state.status_code == 200, state.text
+    assert state.json()["used_output_tokens"] == 12
+    assert state.json()["reserved_output_tokens"] == 0
+
+    with SessionLocal() as session:
+        run = session.get(ChatRun, run_id)
+        assert run is not None
+        assert run.status == "completed"
+        assert run.budget_charged_tokens == 12
+        assert run.completed_at == completed_at
+        assert session.query(AuditEvent).filter_by(
+            resource_type="ai_chat_run",
+            resource_id=run_id,
+            action="ai.chat.failed",
+        ).count() == 0
