@@ -643,7 +643,8 @@ def test_recovery_does_not_rewrite_an_already_completed_chat(
         assert run is not None
         assert run.status == "completed"
         assert run.budget_charged_tokens == 12
-        assert run.completed_at == completed_at
+        # SQLite stores timezone-aware DateTime values without tzinfo.
+        assert run.completed_at == completed_at.replace(tzinfo=None)
         assert session.query(AuditEvent).filter_by(
             resource_type="ai_chat_run",
             resource_id=run_id,
