@@ -1,5 +1,7 @@
+from datetime import timedelta
+
 from emporia_api.database import SessionLocal
-from emporia_api.models import AgentRun, WorkspaceMembership
+from emporia_api.models import AgentRun, AuditEvent, ChatRun, WorkspaceMembership, utcnow
 from emporia_api.providers import ProviderReply, ProviderRequestError
 
 
@@ -555,3 +557,96 @@ def test_direct_chat_and_agent_runs_share_monthly_output_budget(
     state = client.get("/api/v1/usage/budget", headers=auth_headers).json()
     assert state["used_output_tokens"] == 20
     assert state["reserved_output_tokens"] == 0
+
+
+
+def test_expired_chat_execution_is_failed_and_reservation_is_conservatively_charged(
+    client, auth_headers
+):
+    assert client.put(
+        "/api/v1/usage/budget",
+        headers=auth_headers,
+        json={"monthly_output_tokens": 100},
+    ).status_code == 200
+
+    with SessionLocal() as session:
+        membership = session.query(WorkspaceMembership).one()
+        run = ChatRun(
+            workspace_id=membership.workspace_id,
+            actor_user_id=membership.user_id,
+            provider="openai",
+            model="gpt-5",
+            status="running",
+            requested_max_tokens=40,
+            created_at=utcnow() - timedelta(seconds=600),
+        )
+        session.add(run)
+        session.commit()
+        run_id = run.id
+
+    recovered = client.get("/api/v1/usage/budget", headers=auth_headers)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["used_output_tokens"] == 40
+    assert recovered.json()["reserved_output_tokens"] == 0
+    assert recovered.json()["available_output_tokens"] == 60
+
+    with SessionLocal() as session:
+        run = session.get(ChatRun, run_id)
+        assert run is not None
+        assert run.status == "failed"
+        assert run.budget_charged_tokens == 40
+        assert run.completed_at is not None
+        event = session.query(AuditEvent).filter_by(
+            resource_type="ai_chat_run",
+            resource_id=run_id,
+            action="ai.chat.failed",
+        ).one()
+        assert event.detail == "execution_lease_expired"
+
+
+
+def test_recovery_does_not_rewrite_an_already_completed_chat(
+    client, auth_headers
+):
+    assert client.put(
+        "/api/v1/usage/budget",
+        headers=auth_headers,
+        json={"monthly_output_tokens": 100},
+    ).status_code == 200
+
+    completed_at = utcnow() - timedelta(seconds=600)
+    with SessionLocal() as session:
+        membership = session.query(WorkspaceMembership).one()
+        run = ChatRun(
+            workspace_id=membership.workspace_id,
+            actor_user_id=membership.user_id,
+            provider="openai",
+            model="gpt-5",
+            status="completed",
+            requested_max_tokens=40,
+            completion_tokens=12,
+            budget_charged_tokens=12,
+            created_at=completed_at,
+            completed_at=completed_at,
+        )
+        session.add(run)
+        session.commit()
+        run_id = run.id
+
+    state = client.get("/api/v1/usage/budget", headers=auth_headers)
+    assert state.status_code == 200, state.text
+    assert state.json()["used_output_tokens"] == 12
+    assert state.json()["reserved_output_tokens"] == 0
+
+    with SessionLocal() as session:
+        run = session.get(ChatRun, run_id)
+        assert run is not None
+        assert run.status == "completed"
+        assert run.budget_charged_tokens == 12
+        # SQLite stores timezone-aware DateTime values without tzinfo.
+        assert run.completed_at == completed_at.replace(tzinfo=None)
+        assert session.query(AuditEvent).filter_by(
+            resource_type="ai_chat_run",
+            resource_id=run_id,
+            action="ai.chat.failed",
+        ).count() == 0

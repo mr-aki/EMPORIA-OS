@@ -263,7 +263,9 @@ class OutputBudgetRead(BaseModel):
 @router.get("/budget", response_model=OutputBudgetRead)
 def get_output_budget(session: SessionDep, actor: AuthDep) -> OutputBudgetRead:
     """Read the current month's settled and reserved output-token budget for this workspace."""
-    return OutputBudgetRead(**get_workspace_output_budget_state(session, actor.workspace_id))
+    state = get_workspace_output_budget_state(session, actor.workspace_id)
+    session.commit()
+    return OutputBudgetRead(**state)
 
 
 @router.put("/budget", response_model=OutputBudgetRead)
