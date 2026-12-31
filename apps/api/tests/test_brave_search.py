@@ -240,3 +240,21 @@ def test_brave_search_rejects_missing_response_contract(payload):
 
     with pytest.raises(ResearchRequestError, match="invalid response"):
         asyncio.run(client.search("query"))
+
+
+def test_brave_search_rejects_oversized_streamed_response():
+    client = BraveSearchClient(
+        config=make_config(),
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=b"x" * 2048)
+        ),
+        max_response_bytes=1024,
+    )
+
+    with pytest.raises(ResearchRequestError, match="oversized response"):
+        asyncio.run(client.search("large response"))
+
+
+def test_brave_search_requires_positive_response_size_limit():
+    with pytest.raises(ValueError, match="positive"):
+        BraveSearchClient(config=make_config(), max_response_bytes=0)
