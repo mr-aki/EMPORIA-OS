@@ -59,11 +59,15 @@ class BraveSearchClient:
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_seconds: float = 30.0,
         minimum_interval_seconds: float = 1.0,
+        max_response_bytes: int = 2 * 1024 * 1024,
     ) -> None:
+        if max_response_bytes < 1:
+            raise ValueError("Maximum response size must be positive")
         self.config = config
         self.transport = transport
         self.timeout = httpx.Timeout(timeout_seconds, connect=8.0)
         self.minimum_interval_seconds = max(1.0, minimum_interval_seconds)
+        self.max_response_bytes = max_response_bytes
         self._request_lock = asyncio.Lock()
         self._last_request_at = 0.0
 
@@ -142,11 +146,25 @@ class BraveSearchClient:
                     transport=self.transport,
                     follow_redirects=False,
                 ) as client:
-                    response = await client.get(
+                    async with client.stream(
+                        "GET",
                         self.endpoint,
                         headers=headers,
                         params=params,
-                    )
+                    ) as upstream:
+                        body = bytearray()
+                        async for chunk in upstream.aiter_bytes():
+                            if len(body) + len(chunk) > self.max_response_bytes:
+                                raise ResearchRequestError(
+                                    "Brave Search returned an oversized response"
+                                )
+                            body.extend(chunk)
+                        response = httpx.Response(
+                            status_code=upstream.status_code,
+                            headers=upstream.headers,
+                            content=bytes(body),
+                            request=upstream.request,
+                        )
         except httpx.TimeoutException as exc:
             raise ResearchRequestError("Brave Search request timed out") from exc
         except httpx.RequestError as exc:
