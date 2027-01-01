@@ -242,6 +242,7 @@ def test_brave_search_rejects_missing_response_contract(payload):
         asyncio.run(client.search("query"))
 
 
+
 def test_brave_search_rejects_oversized_streamed_response():
     client = BraveSearchClient(
         config=make_config(),
