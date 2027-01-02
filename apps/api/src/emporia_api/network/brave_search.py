@@ -145,26 +145,25 @@ class BraveSearchClient:
                     timeout=self.timeout,
                     transport=self.transport,
                     follow_redirects=False,
-                ) as client:
-                    async with client.stream(
-                        "GET",
-                        self.endpoint,
-                        headers=headers,
-                        params=params,
-                    ) as upstream:
-                        body = bytearray()
-                        async for chunk in upstream.aiter_bytes():
-                            if len(body) + len(chunk) > self.max_response_bytes:
-                                raise ResearchRequestError(
-                                    "Brave Search returned an oversized response"
-                                )
-                            body.extend(chunk)
-                        response = httpx.Response(
-                            status_code=upstream.status_code,
-                            headers=upstream.headers,
-                            content=bytes(body),
-                            request=upstream.request,
-                        )
+                ) as client, client.stream(
+                    "GET",
+                    self.endpoint,
+                    headers=headers,
+                    params=params,
+                ) as upstream:
+                    body = bytearray()
+                    async for chunk in upstream.aiter_bytes():
+                        if len(body) + len(chunk) > self.max_response_bytes:
+                            raise ResearchRequestError(
+                                "Brave Search returned an oversized response"
+                            )
+                        body.extend(chunk)
+                    response = httpx.Response(
+                        status_code=upstream.status_code,
+                        headers=upstream.headers,
+                        content=bytes(body),
+                        request=upstream.request,
+                    )
         except httpx.TimeoutException as exc:
             raise ResearchRequestError("Brave Search request timed out") from exc
         except httpx.RequestError as exc:
