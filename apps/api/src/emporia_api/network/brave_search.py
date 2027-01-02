@@ -145,13 +145,12 @@ class BraveSearchClient:
                     timeout=self.timeout,
                     transport=self.transport,
                     follow_redirects=False,
-                ) as client:
-                    async with client.stream(
-                        "GET",
-                        self.endpoint,
-                        headers=headers,
-                        params=params,
-                    ) as upstream:
+                ) as client, client.stream(
+                    "GET",
+                    self.endpoint,
+                    headers=headers,
+                    params=params,
+                ) as upstream:
                         body = bytearray()
                         async for chunk in upstream.aiter_bytes():
                             if len(body) + len(chunk) > self.max_response_bytes:
