@@ -221,6 +221,7 @@ def test_brave_search_rejects_malformed_grounding_shape(payload):
     with pytest.raises(ResearchRequestError, match="invalid response"):
         asyncio.run(client.search("query"))
 
+
 @pytest.mark.parametrize(
     "payload",
     [
